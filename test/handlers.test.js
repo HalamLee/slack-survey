@@ -25,6 +25,7 @@ async function setup(t, path = ':memory:', publisher) {
     view: (id, fn) => { handlers[id] = fn; },
     error: fn => { handlers.error = fn; }
   };
+  const output = t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'error', line => logs.push(JSON.parse(line)));
   registerHandlers(app, store, 'secret', publisher);
   const client = {
@@ -68,7 +69,7 @@ async function setup(t, path = ':memory:', publisher) {
     return { ...views.at(-1), id };
   };
   const list = () => store.list('T', 'C', 'U');
-  return { save, publish, post, click, savedPreview, store, client, body, handlers, posts, notes, views, updates, acks, logs, list, command, submit, act };
+  return { save, publish, post, click, savedPreview, store, client, body, handlers, posts, notes, views, updates, acks, logs, output, list, command, submit, act };
 }
 
 test('앱 홈에서만 화면을 열어 본 사용자에게 일반 클라이언트로 게시한다', async t => {
@@ -155,6 +156,25 @@ test('게시 결과 불명, 접수 실패, 알림 오류를 구분하고 비밀�
   assert.doesNotMatch(JSON.stringify(h.logs), /비공개|secret|xoxb|response_url/);
 });
 
+test('생성 명령을 확인한 뒤 창을 한 번 열고 성공 시각과 작업, 소요 시간만 기록한다', async t => {
+  const h = await setup(t);
+  const open = t.mock.method(h.client.views, 'open', async () => {
+    assert.equal(h.acks.length, 1);
+    return { ok: true, view: { id: '비공개' } };
+  });
+  await h.command('생성', '한 번만', undefined, '/설문조사');
+  assert.equal(h.acks.length, 1);
+  assert.equal(open.mock.callCount(), 1);
+  assert.equal(open.mock.calls[0].arguments[0].trigger_id, '한 번만');
+  assert.equal(h.output.mock.callCount(), 1);
+  const args = h.output.mock.calls[0].arguments;
+  assert.equal(args.length, 1);
+  const { timestamp, durationMs, ...rest } = JSON.parse(args[0]);
+  assert.ok(Number.isFinite(Date.parse(timestamp)));
+  assert.ok(Number.isInteger(durationMs) && durationMs >= 0);
+  assert.deepEqual(rest, { operation: 'builder_open' });
+});
+
 test('명령과 작성 화면에서 선택 방식 전환, 문항 추가 후 입력을 유지한다', async t => {
   const h = await setup(t);
   for (const text of ['', 'create']) await h.command(text);
@@ -207,6 +227,70 @@ test('이전 메시지 버튼과 상태, 버전 없는 수정 모달은 동작�
   assert.deepEqual(h.store.responses('old')[0][0].values, ['2']);
 });
 
+test('제출 오류는 한 창에 일반 텍스트로 줄을 나눠 표시하고 저장하지 않는다', async t => {
+  const h = await setup(t);
+  const question = { q: '*질문* <!here>', o: ['가', '나'], multiple: true, max: 1, other: true };
+  const definition = { title: '설문', questions: Array(10).fill(question) };
+  h.store.create({ id: 'many', team: 'T', creator: 'U', channel: 'C', definition }, 'many');
+  h.store.publish('many', 'C', '1.2');
+  const values = {}, lines = [];
+  for (let i = 0; i < 10; i++) {
+    values['q' + i] = { ['select' + i]: { selected_options: [{ value: '0' }, { value: OTHER }] } };
+    lines.push('Q' + (i + 1) + '에서 최대 1개까지 고를 수 있습니다. 지금 2개를 골랐습니다.',
+      'Q' + (i + 1) + '의 기타 의견을 입력해 주세요.');
+  }
+  const open = t.mock.method(h.client.views, 'open');
+  await h.act('form_submit', 'many', values);
+  assert.equal(open.mock.callCount(), 1);
+  const { trigger_id, view } = open.mock.calls[0].arguments[0];
+  assert.equal(trigger_id, h.body.trigger_id);
+  assert.equal(view.type, 'modal');
+  assert.equal(view.submit, undefined);
+  assert.deepEqual(view.blocks, [{ type: 'section', text: { type: 'plain_text', text: lines.join('\n') } }]);
+  assert.ok(view.blocks[0].text.text.length <= 3000);
+  assert.deepEqual(h.notes, []);
+  assert.equal(h.store.count('many'), 0);
+});
+
+test('제출 안내 창이 실패하면 원래 오류를 제출자에게만 한 번 보낸다', async t => {
+  const h = await setup(t);
+  await h.post(builder());
+  const { id } = h.list()[0];
+  const send = t.mock.method(h.client.chat, 'postEphemeral');
+  const rejected = { ok: false, error: 'expired_trigger_id' };
+  const open = t.mock.method(h.client.views, 'open', async () => rejected);
+  open.mock.mockImplementationOnce(async () => { throw { data: rejected }; });
+  for (const user of ['guest', 'U']) await h.act('form_submit', id, {}, user);
+  assert.equal(open.mock.callCount(), 2);
+  assert.deepEqual(send.mock.calls.map(c => c.arguments[0]), ['guest', 'U'].map(user => ({
+    channel: 'C', user, text: '질문에 답해 주세요.'
+  })));
+  assert.deepEqual(h.logs.map(l => l.code), ['expired_trigger_id', 'expired_trigger_id']);
+});
+
+test('저장 직전에 마감되고 안내 창까지 실패해도 마감 문구를 보내고 메시지를 갱신한다', async t => {
+  const h = await setup(t);
+  await h.post(builder());
+  const { id } = h.list()[0];
+  t.mock.method(h.store, 'save', () => {
+    h.store.setClosed(id, 'T', 'U', true);
+    return false;
+  });
+  const open = t.mock.method(h.client.views, 'open', async () => { throw { code: 'ETIMEDOUT' }; });
+  await h.act('form_submit', id, answer('0'));
+  assert.equal(open.mock.callCount(), 1);
+  assert.deepEqual(h.notes, ['마감된 설문입니다. 응답을 제출하거나 수정할 수 없습니다.']);
+  assert.equal(h.updates.length, 1);
+  assert.match(h.updates[0].text, /마감/);
+});
+
+test('제출 완료 안내는 메시지에서 바꾼 답이 저장되지 않는다는 점과 수정 방법을 알린다', async t => {
+  const h = await setup(t);
+  await h.post(builder());
+  await h.act('form_submit', h.list()[0].id, answer('0'));
+  assert.match(h.notes.at(-1), /제출했습니다.*메시지에서.*저장되지 않.*내 응답 보기·수정/);
+});
+
 test('공개 집계에도 의견과 마감 권한은 만든 사람만 가지며 마감 전 연 창으로 저장할 수 없다', async t => {
   const h = await setup(t);
   const view = builder('public', 'all');
@@ -229,15 +313,15 @@ test('공개 집계에도 의견과 마감 권한은 만든 사람만 가지며 
   const closed = JSON.stringify(h.updates.at(-1));
   assert.doesNotMatch(closed, /form_submit|select0/);
   assert.match(closed, /마감.*form_mine.*survey_results/);
-  const n = h.updates.length;
+  const n = h.updates.length, closedView = h.views.at(-1);
   await h.act('form_submit', id, answer('1'));
-  assert.match(h.notes.at(-1), /마감/);
+  assert.match(h.views.at(-1).blocks[0].text.text, /마감된 설문/);
   assert.equal(h.updates.length, n + 1);
   await h.submit({ ...edit, state: { values: answer('0') } }, 'response_save', 'guest');
   assert.match(h.acks.at(-1).errors.q0, /마감/);
   assert.equal(h.store.responses(id).length, 1);
   assert.equal(h.store.responses(id)[0][0].other, '비공개 의견');
-  await h.act('survey_reopen', id, {}, 'U', h.views.at(-1));
+  await h.act('survey_reopen', id, {}, 'U', closedView);
   assert.equal(h.list()[0].closed, 0);
   assert.match(JSON.stringify(h.updates.at(-1)), /form_submit/);
 });
@@ -257,7 +341,7 @@ test('비공개 통계 접근을 제한하고 메시지 갱신 실패와 중복 
   await h.act('form_submit', id, answer('0'));
   assert.match(h.notes.at(-1), /제출했습니다/);
   await h.act('form_submit', id, answer('1'));
-  assert.match(h.notes.at(-1), /이미/);
+  assert.match(h.views.at(-1).blocks[0].text.text, /이미 제출/);
   assert.deepEqual(h.store.responses(id), [[{ values: ['0'] }]]);
 });
 
@@ -553,6 +637,7 @@ test('창 열기와 갱신 실패는 작업을 구별해 기록하고 한 번씩
   await h.act('builder_add', null, {}, 'U', builder());
   await h.post(builder());
   await h.act('survey_results', h.list()[0].id);
+  assert.equal(h.output.mock.callCount(), 0);
   assert.equal(h.notes.length, 4);
   assert.ok(h.notes.every(s => s.includes('다시 눌러 주세요')));
   assert.equal(new Set(h.logs.map(l => l.operation)).size, 4);

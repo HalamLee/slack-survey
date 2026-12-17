@@ -53,6 +53,13 @@ export function messageForm(id, { creator, count = 0, closed } = {}, definition 
   return { text: escapeText(definition.title) + ' · ' + summary, mrkdwn: false, link_names: false, blocks };
 }
 
+export function submitNoticeView(text) {
+  return {
+    type: 'modal', title: plain('응답 제출 안내'), close: plain('닫기'),
+    blocks: [{ type: 'section', text: plain(text.slice(0, 3000)) }]
+  };
+}
+
 export function responseView(id, answers, definition = DEFAULT_SURVEY, revision = 1, closed = false) {
   const blocks = [{ type: 'section', text: plain(definition.title) }];
   if (closed) {

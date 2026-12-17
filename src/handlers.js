@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { respondentKey, newSurveyId, definitionOf } from './survey.js';
-import { messageForm, parseState, resultsView, responseView, listView, templateListView, previewView } from './message-form.js';
+import { messageForm, parseState, submitNoticeView, resultsView, responseView, listView, templateListView, previewView } from './message-form.js';
 import { builderView, parseBuilder, publishView, editView } from './builder.js';
 import { homeView } from './home.js';
 
@@ -42,11 +42,13 @@ const requestId = (team, kind, id) => createHash('sha256').update(JSON.stringify
 const updateView = (client, view, next) => client.views.update({ view_id: view.id, hash: view.hash, view: next });
 
 async function showView(operation, send, reply, surveyId) {
+  const start = performance.now();
   try { await send(); }
   catch (error) {
     logError(operation, error, surveyId);
-    await reply('화면을 표시하지 못했습니다. 잠시 후 다시 눌러 주세요.');
+    return reply('화면을 표시하지 못했습니다. 잠시 후 다시 눌러 주세요.');
   }
+  console.log(JSON.stringify({ timestamp: new Date().toISOString(), operation, durationMs: Math.round(performance.now() - start) }));
 }
 
 export function registerHandlers(app, store, secret, publisher) {
@@ -281,12 +283,17 @@ export function registerHandlers(app, store, secret, publisher) {
           if (!saved) return reply('아직 제출한 응답이 없습니다.');
           view = responseView(survey.id, saved.answers, definition, saved.revision, survey.closed);
         } else {
-          if (survey.closed) return Promise.all([reply(closedMessage), refresh(client, survey)]);
-          if (saved) return reply(duplicate);
+          const notice = text => showView('submit_notice', async () => {
+            const result = await client.views.open({ trigger_id: body.trigger_id, view: submitNoticeView(text) });
+            if (result?.ok === false) throw { data: result };
+          }, () => reply(text), survey.id);
+          const closed = () => Promise.all([notice(closedMessage), refresh(client, survey)]);
+          if (survey.closed) return closed();
+          if (saved) return notice(duplicate);
           const { answers, errors } = parseState(body.state?.values, definition);
-          if (errors.length) return reply(errors.join('\n'));
+          if (errors.length) return notice(errors.join('\n'));
           if (!store.save(survey.id, key, answers)) {
-            return reply(store.survey(survey.id, survey.team).closed ? closedMessage : duplicate);
+            return store.survey(survey.id, survey.team).closed ? closed() : notice(duplicate);
           }
         }
       }
@@ -296,7 +303,7 @@ export function registerHandlers(app, store, secret, publisher) {
     }
     if (view) return showView(action.action_id, () => client.views.open({ trigger_id: body.trigger_id, view }), reply, survey.id);
     await Promise.all([
-      reply('응답을 제출했습니다. 내 응답 보기·수정에서 확인하거나 수정하세요.'),
+      reply('응답을 제출했습니다. 메시지에서 답을 바꿔도 저장되지 않습니다. ‘내 응답 보기·수정’에서 고쳐 주세요.'),
       UPDATE_ON_SUBMIT && refresh(client, survey)
     ]);
   });
