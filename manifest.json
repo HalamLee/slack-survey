@@ -1,0 +1,44 @@
+{
+  "display_information": {
+    "name": "설문조사",
+    "description": "Slack 채널에 설문을 올리고 메시지에서 바로 답해요. 홈 탭에서 처음 쓰는 방법을 확인해요.",
+    "long_description": "Slack 채널에서 의견을 모을 때 쓰는 설문 앱이에요. 채널의 설문 메시지에서 답을 고르고 응답 제출을 눌러요. 마감 전에는 내 응답을 다시 보거나 수정할 수 있어요. 설문을 만들려면 채널 입력창에 /설문조사 생성을 입력해 양식을 저장해요. 올릴 채널에서 /설문조사 게시로 내용을 미리 확인하고 게시해요. 설문을 만든 사람은 결과를 누가 볼지 정하고 설문을 마감하거나 다시 열 수 있어요. 자세한 순서는 앱의 홈 탭에서 확인해요.",
+    "background_color": "#174A67"
+  },
+  "features": {
+    "app_home": {
+      "home_tab_enabled": true
+    },
+    "bot_user": {
+      "display_name": "설문조사",
+      "always_online": false
+    },
+    "slash_commands": [
+      {
+        "command": "/설문조사",
+        "description": "양식 만들기, 저장한 양식 게시, 결과 확인",
+        "usage_hint": "생성 | 결과 | 게시",
+        "should_escape": false
+      }
+    ]
+  },
+  "oauth_config": {
+    "scopes": {
+      "bot": [
+        "chat:write",
+        "commands"
+      ]
+    }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "bot_events": ["app_home_opened"]
+    },
+    "interactivity": {
+      "is_enabled": true
+    },
+    "socket_mode_enabled": true,
+    "org_deploy_enabled": false,
+    "token_rotation_enabled": false
+  }
+}
