@@ -1,6 +1,10 @@
 import { DEFAULT_SURVEY, OTHER, summarize, definitionOf } from './survey.js';
 const plain = text => ({ type: 'plain_text', text });
 const markdown = text => ({ type: 'mrkdwn', text, verbatim: true });
+const boldQuestion = text => ({
+  type: 'rich_text',
+  elements: [{ type: 'rich_text_section', elements: [{ type: 'text', text, style: { bold: true } }] }]
+});
 const escapeText = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const button = (action_id, text, value) => ({ type: 'button', text: plain(text), action_id, value });
 const status = closed => closed ? '마감' : '진행 중';
@@ -47,7 +51,7 @@ export function messageForm(id, { creator, count = 0, closed } = {}, definition 
     for (const q of definition.questions) {
       const lines = q.o.map(o => '• ' + o);
       if (q.other) lines.push('• 기타');
-      blocks.push({ type: 'section', text: markdown('*' + escapeText(questionLabel(q, definition)) + '*') });
+      blocks.push(boldQuestion(questionLabel(q, definition)));
       blocks.push({ type: 'section', text: plain(lines.join('\n')) });
     }
   } else {
@@ -121,7 +125,7 @@ export function resultsView(rows, definition = DEFAULT_SURVEY, { id, creator, cl
       return c.label + '\n' + '🟦'.repeat(filled) + '▫️'.repeat(8 - filled) + '  ' + percent + '% · ' + c.count + '표';
     });
     blocks.push({ type: 'divider' });
-    blocks.push({ type: 'section', text: markdown('*' + escapeText(question(s.question, definition)) + '*') });
+    blocks.push(boldQuestion(question(s.question, definition)));
     blocks.push({ type: 'section', text: plain(lines.join('\n\n')) });
     if (creator && s.comments.length) {
       const comments = s.comments.slice(0, 10).map(c => {
