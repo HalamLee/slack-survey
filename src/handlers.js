@@ -270,8 +270,8 @@ export function registerHandlers(app, store, secret, publisher) {
       if (!survey || survey.channel !== channel) return reply('설문을 찾을 수 없습니다.');
       if (!survey.message_ts && ts) {
         store.remember(survey.id, ts);
-        if (survey.closed && action.action_id !== 'form_submit') void refresh(client, survey);
       }
+      if (survey.closed && action.action_id !== 'form_submit') void refresh(client, survey);
       const definition = definitionOf(survey);
       if (action.action_id === 'survey_results') {
         if (survey.creator !== user && definition.visibility !== 'all') return reply('결과는 설문을 만든 사람만 볼 수 있습니다.');

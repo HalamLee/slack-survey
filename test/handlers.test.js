@@ -284,6 +284,60 @@ test('저장 직전에 마감되고 안내 창까지 실패해도 마감 문구�
   assert.match(h.updates[0].text, /마감/);
 });
 
+test('채널의 조회 버튼은 마감된 설문만 갱신하고 마감된 제출은 한 번만 갱신한다', async t => {
+  const h = await setup(t);
+  await h.post(builder());
+  const { id, message_ts } = h.list()[0];
+  assert.equal(message_ts, '1.2');
+  await h.act('form_submit', id, answer('0'));
+  const update = t.mock.method(h.client.chat, 'update');
+  for (const action of ['form_mine', 'survey_results']) await h.act(action, id);
+  assert.equal(update.mock.callCount(), 0);
+
+  h.store.setClosed(id, 'T', 'U', true);
+  for (const [action, title] of [
+    ['form_mine', '내 응답 보기'], ['survey_results', '설문 응답 통계'], ['form_submit', '응답 제출 안내']
+  ]) {
+    const count = update.mock.callCount();
+    await h.act(action, id);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(update.mock.callCount(), count + 1, action);
+    assert.equal(update.mock.calls[count].arguments[0].ts, message_ts);
+    assert.equal(h.views.at(-1).title.text, title);
+  }
+
+  const count = update.mock.callCount(), views = h.views.length;
+  await h.act('survey_results', id, {}, 'guest');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(update.mock.callCount(), count + 1);
+  assert.equal(h.views.length, views);
+  assert.equal(h.notes.at(-1), '결과는 설문을 만든 사람만 볼 수 있습니다.');
+});
+
+test('마감 메시지 갱신을 기다리지 않고 결과 창을 열며 갱신 실패도 별도로 처리한다', async t => {
+  const h = await setup(t);
+  await h.post(builder());
+  const { id } = h.list()[0];
+  h.store.setClosed(id, 'T', 'U', true);
+  const finish = Promise.withResolvers();
+  const update = t.mock.method(h.client.chat, 'update', async () => {
+    await finish.promise;
+    throw { code: 'ETIMEDOUT' };
+  });
+  const click = h.act('survey_results', id);
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(update.mock.callCount(), 1);
+    assert.equal(h.views.at(-1).title.text, '설문 응답 통계');
+  } finally {
+    finish.resolve();
+    await click;
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(h.logs.map(l => [l.operation, l.code]), [['refresh', 'ETIMEDOUT']]);
+  assert.deepEqual(h.notes, []);
+});
+
 test('제출 완료 안내는 메시지에서 바꾼 답이 저장되지 않는다는 점과 수정 방법을 알린다', async t => {
   const h = await setup(t);
   await h.post(builder());
@@ -312,6 +366,7 @@ test('공개 집계에도 의견과 마감 권한은 만든 사람만 가지며 
   assert.equal(h.list()[0].closed, 1);
   const closed = JSON.stringify(h.updates.at(-1));
   assert.doesNotMatch(closed, /form_submit|select0/);
+  assert.doesNotMatch(closed, /비공개 의견|1표|100%/);
   assert.match(closed, /마감.*form_mine.*survey_results/);
   const n = h.updates.length, closedView = h.views.at(-1);
   await h.act('form_submit', id, answer('1'));
@@ -323,6 +378,8 @@ test('공개 집계에도 의견과 마감 권한은 만든 사람만 가지며 
   assert.equal(h.store.responses(id)[0][0].other, '비공개 의견');
   await h.act('survey_reopen', id, {}, 'U', closedView);
   assert.equal(h.list()[0].closed, 0);
+  assert.equal(h.updates.at(-1).blocks.find(b => b.block_id === 'q0').element.type, 'radio_buttons');
+  assert.equal(h.updates.at(-1).blocks.find(b => b.block_id === 'other0').element.type, 'plain_text_input');
   assert.match(JSON.stringify(h.updates.at(-1)), /form_submit/);
 });
 

@@ -17,6 +17,36 @@ test('메시지에 모든 질문과 한 줄 기타 의견란을 표시한다', (
   assert.equal(blocks.filter(b => b.element?.multiline === false).length, 3);
   assert.equal(blocks.find(b => b.block_id === 'q1').element.type, 'radio_buttons');
 });
+
+test('마감된 단일 문항은 선택 규칙과 선택지를 읽기 전용으로 표시한다', () => {
+  const definition = { title: '마감 설문', questions: [
+    { q: 'Q1. <A> & B?', o: ['<A> & B', 'C > D'], other: false }
+  ] };
+  const { blocks } = messageForm('id', { creator: 'U', closed: true }, definition);
+  assert.deepEqual(blocks.map(b => b.type), ['header', 'context', 'section', 'section', 'section', 'actions']);
+  assert.deepEqual(blocks.slice(2, -1).map(b => b.text), [
+    { type: 'plain_text', text: '마감된 설문입니다. 더 이상 응답할 수 없습니다.' },
+    { type: 'mrkdwn', text: '*&lt;A&gt; &amp; B? (하나만 선택)*', verbatim: true },
+    { type: 'plain_text', text: '• <A> & B\n• C > D' }
+  ]);
+  assert.deepEqual(blocks.at(-1).elements.map(e => e.action_id), ['form_mine', 'survey_results']);
+});
+
+test('마감된 여러 문항은 원래 순서와 문항별 기타 선택을 표시한다', () => {
+  const definition = { title: '마감 설문', questions: [
+    { q: 'Q1. 시간? (복수 선택)', o: ['오전', '오후'], multiple: true, max: 2, other: true },
+    { q: 'Q2. 장소?', o: ['서울', '부산'] },
+    { q: 'Q3. 요일?', o: ['월', '화'], multiple: true }
+  ] };
+  const { blocks } = messageForm('id', { creator: 'U', closed: true }, definition);
+  assert.deepEqual(blocks.slice(3, -1).map(b => b.text.text), [
+    '*Q1. 시간? (복수 선택 · 최대 2개)*', '• 오전\n• 오후\n• 기타',
+    '*Q2. 장소? (하나만 선택)*', '• 서울\n• 부산',
+    '*Q3. 요일? (복수 선택)*', '• 월\n• 화'
+  ]);
+  assert.doesNotMatch(JSON.stringify(blocks), /"type":"(?:input|radio_buttons|checkboxes|plain_text_input)"|form_submit/);
+});
+
 test('validates Q3 and requires text for other', () => {
   const s = state();
   s.q2.select2.selected_options = ['0','1','2'].map(value => ({ value }));
@@ -102,6 +132,12 @@ test('긴 설문도 블록 제한을 지키고 제목과 굵은 질문의 멘션
   assert.doesNotMatch(message.text, /<!here>|<@U>/);
   assert.equal(message.mrkdwn, false);
   assert.ok(message.blocks.length <= 50);
+  const closed = messageForm('a', { creator: 'U', closed: true }, definition);
+  const sections = closed.blocks.filter(b => b.type === 'section');
+  assert.equal(sections.filter(b => b.text.type === 'mrkdwn').length, 10);
+  assert.equal(sections.filter(b => b.text.text.endsWith('\n• 기타')).length, 10);
+  assert.ok(closed.blocks.length <= 50);
+  assert.ok(sections.every(b => b.text.text.length <= 3000));
   const view = resultsView(rows, definition, { creator: true, id: 'a' });
   assert.ok(view.blocks.length <= 100);
   assert.ok(view.blocks.some(b => b.text?.text === definition.title));

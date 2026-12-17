@@ -42,7 +42,15 @@ export function messageForm(id, { creator, count = 0, closed } = {}, definition 
     { type: 'context', elements: [markdown('만든 사람 <@' + creator + '> · ' + summary)] }
   ];
   const elements = [];
-  if (!closed) {
+  if (closed) {
+    blocks.push({ type: 'section', text: plain('마감된 설문입니다. 더 이상 응답할 수 없습니다.') });
+    for (const q of definition.questions) {
+      const lines = q.o.map(o => '• ' + o);
+      if (q.other) lines.push('• 기타');
+      blocks.push({ type: 'section', text: markdown('*' + escapeText(questionLabel(q, definition)) + '*') });
+      blocks.push({ type: 'section', text: plain(lines.join('\n')) });
+    }
+  } else {
     let hint = '선택한 뒤 응답 제출을 눌러 주세요.';
     if (definition.questions.some(q => q.other)) hint += ' 기타를 선택하면 의견을 입력해 주세요. 기타 의견 원문은 만든 사람이 볼 수 있습니다.';
     blocks.push({ type: 'section', text: plain(hint) }, ...inputs(definition));
